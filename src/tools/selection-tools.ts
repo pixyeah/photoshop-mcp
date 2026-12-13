@@ -298,7 +298,8 @@ export function createSelectionTools(connection: PhotoshopConnection): ToolDefin
           properties: {},
         },
       },
-      handler: async () => createLayerMask(connection),
+      handler: async () =>
+        runLayerMask(connection, ExtendScriptSnippets.createLayerMask(), 'maskCreated'),
     },
     {
       tool: {
@@ -309,7 +310,8 @@ export function createSelectionTools(connection: PhotoshopConnection): ToolDefin
           properties: {},
         },
       },
-      handler: async () => deleteLayerMask(connection),
+      handler: async () =>
+        runLayerMask(connection, ExtendScriptSnippets.deleteLayerMask(), 'maskDeleted'),
     },
     {
       tool: {
@@ -326,7 +328,8 @@ export function createSelectionTools(connection: PhotoshopConnection): ToolDefin
           properties: {},
         },
       },
-      handler: async () => applyLayerMask(connection),
+      handler: async () =>
+        runLayerMask(connection, ExtendScriptSnippets.applyLayerMask(), 'maskApplied'),
     },
     {
       tool: {
@@ -696,90 +699,32 @@ async function invertSelection(connection: PhotoshopConnection): Promise<ToolRes
   }
 }
 
-async function createLayerMask(connection: PhotoshopConnection): Promise<ToolResult> {
+async function runLayerMask(
+  connection: PhotoshopConnection,
+  script: string,
+  flag: 'maskCreated' | 'maskDeleted' | 'maskApplied'
+): Promise<ToolResult> {
   try {
-    const apiFactory = new PhotoshopAPIFactory(connection);
-    const api = await apiFactory.createAPI();
-
-    const script = ExtendScriptSnippets.createLayerMask();
-    await api.executeScript(script);
-
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: 'Layer mask created from selection',
-        },
-      ],
+    const result = parseSnippetResult(await runSnippet(connection, script));
+    // 脚本正常返回也可能没有执行操作，只有明确确认目标状态才能报告成功。
+    if (result?.ok === false || result?.[flag] !== true) {
+      return atomicFailure({
+        ok: false,
+        code: 'extendscript_runtime_error',
+        message: String(result?.message || 'Layer mask change could not be verified'),
+        suggested_next_tool: 'photoshop_get_state',
+      });
+    }
+    const summaries = {
+      maskCreated: result.fromSelection
+        ? 'Layer mask created from selection'
+        : 'Layer mask created',
+      maskDeleted: 'Layer mask deleted',
+      maskApplied: 'Layer mask applied (merged to layer)',
     };
+    return atomicSuccess(summaries[flag], result);
   } catch (error) {
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: `Error creating layer mask: ${error instanceof Error ? error.message : String(error)}`,
-        },
-      ],
-      isError: true,
-    };
-  }
-}
-
-async function deleteLayerMask(connection: PhotoshopConnection): Promise<ToolResult> {
-  try {
-    const apiFactory = new PhotoshopAPIFactory(connection);
-    const api = await apiFactory.createAPI();
-
-    const script = ExtendScriptSnippets.deleteLayerMask();
-    await api.executeScript(script);
-
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: 'Layer mask deleted',
-        },
-      ],
-    };
-  } catch (error) {
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: `Error deleting layer mask: ${error instanceof Error ? error.message : String(error)}`,
-        },
-      ],
-      isError: true,
-    };
-  }
-}
-
-async function applyLayerMask(connection: PhotoshopConnection): Promise<ToolResult> {
-  try {
-    const apiFactory = new PhotoshopAPIFactory(connection);
-    const api = await apiFactory.createAPI();
-
-    const script = ExtendScriptSnippets.applyLayerMask();
-    await api.executeScript(script);
-
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: 'Layer mask applied (merged to layer)',
-        },
-      ],
-    };
-  } catch (error) {
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: `Error applying layer mask: ${error instanceof Error ? error.message : String(error)}`,
-        },
-      ],
-      isError: true,
-    };
+    return atomicFailureFromError(error);
   }
 }
 

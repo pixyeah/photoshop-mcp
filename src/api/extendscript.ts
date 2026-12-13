@@ -890,21 +890,37 @@ function __mcp_replaceSmartObjectContents(filePath) {
 }
 `;
 
-export const MCP_LAYER_MASK_HELPERS = `
+// 读取图层自身的像素蒙版状态，查询失败时不能当成“无蒙版”。
+const layerMaskState = `
 function __mcp_hasLayerMaskAM() {
   var ref = new ActionReference();
-  var args = new ActionDescriptor();
-  ref.putProperty(cTID('Prpr'), cTID('UsrM'));
-  ref.putEnumerated(cTID('Lyr '), cTID('Ordn'), cTID('Trgt'));
-  args.putReference(cTID('null'), ref);
-  try {
-    var resultDesc = executeAction(cTID('getd'), args, DialogModes.NO);
-    return resultDesc.hasKey(cTID('UsrM'));
-  } catch (e) {
-    return false;
-  }
+  ref.putEnumerated(sTID('layer'), sTID('ordinal'), sTID('targetEnum'));
+  return executeActionGet(ref).getBoolean(sTID('hasUserMask'));
+}
+`;
+
+// 两种操作都明确指定像素蒙版通道，避免误删当前选中的其他通道。
+function removeLayerMask(apply: boolean): string {
+  return `
+    ${helperFunctions}
+    ${layerMaskState}
+    if (app.documents.length === 0) throw new Error('No active document');
+    if (!__mcp_hasLayerMaskAM()) throw new Error('Layer has no pixel mask');
+
+    var desc = new ActionDescriptor();
+    var ref = new ActionReference();
+    ref.putEnumerated(cTID('Chnl'), cTID('Chnl'), cTID('Msk '));
+    desc.putReference(cTID('null'), ref);
+    desc.putBoolean(cTID('Aply'), ${apply});
+    executeAction(cTID('Dlt '), desc, DialogModes.NO);
+    if (__mcp_hasLayerMaskAM()) throw new Error('Layer mask is still present');
+
+    return { ${apply ? 'maskApplied' : 'maskDeleted'}: true };
+  `;
 }
 
+export const MCP_LAYER_MASK_HELPERS = `
+${layerMaskState}
 function __mcp_makeLayerMaskAtChannel(maskMode) {
   var desc = new ActionDescriptor();
   var atRef = new ActionReference();
@@ -3056,7 +3072,7 @@ export const ExtendScriptSnippets = {
     __mcp_makeLayerMaskAtChannel(hasSelection ? 'revealSelection' : 'revealAll');
 
     return {
-      maskCreated: true,
+      maskCreated: __mcp_hasLayerMaskAM(),
       fromSelection: hasSelection
     };
   `,
@@ -3129,28 +3145,7 @@ export const ExtendScriptSnippets = {
   /**
    * Delete layer mask
    */
-  deleteLayerMask: () => `
-    ${helperFunctions}
-
-    if (app.documents.length === 0) {
-      throw new Error('No active document');
-    }
-
-    var layer = app.activeDocument.activeLayer;
-    if (!layer.hasLayerMask) {
-      return { maskDeleted: false, message: 'Layer has no mask' };
-    }
-
-    var desc = new ActionDescriptor();
-    var ref = new ActionReference();
-    ref.putEnumerated(cTID('Chnl'), cTID('Chnl'), cTID('Msk '));
-    desc.putReference(cTID('null'), ref);
-    executeAction(cTID('Dlt '), desc, DialogModes.NO);
-
-    return {
-      maskDeleted: true
-    };
-  `,
+  deleteLayerMask: () => removeLayerMask(false),
 
   /**
    * Create a clipping mask on the active or named layer (groupEvent AM).
@@ -3273,32 +3268,7 @@ export const ExtendScriptSnippets = {
   /**
    * Apply layer mask
    */
-  applyLayerMask: () => `
-    ${helperFunctions}
-
-    if (app.documents.length === 0) {
-      throw new Error('No active document');
-    }
-
-    var desc = new ActionDescriptor();
-    var ref = new ActionReference();
-    ref.putEnumerated(sTID('channel'), sTID('ordinal'), sTID('targetEnum'));
-    desc.putReference(sTID('null'), ref);
-    desc.putBoolean(sTID('apply'), true);
-    try {
-      executeAction(sTID('delete'), desc, DialogModes.NO);
-    } catch (eDeleteApply) {
-      var legacy = new ActionDescriptor();
-      var legacyRef = new ActionReference();
-      legacyRef.putEnumerated(cTID('Chnl'), cTID('Chnl'), cTID('Msk '));
-      legacy.putReference(cTID('null'), legacyRef);
-      executeAction(cTID('Aply'), legacy, DialogModes.NO);
-    }
-
-    return {
-      maskApplied: true
-    };
-  `,
+  applyLayerMask: () => removeLayerMask(true),
 
   /**
    * Play an action from Actions palette
